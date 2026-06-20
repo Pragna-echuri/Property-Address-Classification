@@ -1,0 +1,116 @@
+APPROACH
+========
+
+Problem
+-------
+Classify raw Indian property address strings into one of five categories:
+flat, houseorplot, landparcel, commercial unit, others.
+
+The dataset has about 11,800 samples. It's imbalanced — "flat" makes up ~34% of
+the data while "landparcel" is only ~10%. The addresses are messy: mixed casing,
+embedded newlines, JSON error strings, dozens of abbreviations, and everything
+in between.
+
+
+Why This Is Tricky
+------------------
+Indian property addresses aren't structured data — they're free-text strings
+with all sorts of noise:
+
+- Some entries are literally {"status": "error"} — garbage from an API
+- About 14% of addresses have \n or \t characters embedded in them
+- Abbreviations everywhere: Sy. No., S. No., Kh. No., Opp, Nr, Vill, Dist
+- Words like "plot" appear in multiple categories (you can have a "plot" that's
+  a flat, a house, or land), so simple keyword matching isn't enough
+- The "others" category is basically defined by the *absence* of clear signals
+
+The hardest distinction is landparcel vs houseorplot — both talk about survey
+numbers, villages, and land, but one has a structure on it and the other doesn't.
+
+
+Data Preprocessing
+------------------
+I built a cleaning pipeline that handles these issues step by step:
+
+1. Drop nulls and NaN values
+2. Detect and remove JSON garbage entries ({"status": "error"})
+3. Replace embedded \n, \r, \t with spaces
+4. Convert everything to lowercase
+5. Expand common abbreviations (Sy. No. -> survey number, Nr -> near, etc.)
+   This helps the model see consistent terms instead of dozens of variants
+6. Remove special characters but keep slashes and hyphens (they carry meaning
+   in addresses like "flat 303/A" or "A-wing")
+7. Collapse multiple spaces into single spaces
+8. Discard entries that have fewer than 3 characters after cleaning
+
+I deliberately keep "/" and "-" because they appear in meaningful patterns
+like plot numbers and wing designations.
+
+
+Feature Engineering
+-------------------
+For the ML models, I used TF-IDF with word n-grams from 1 to 3. This captures
+single words ("flat", "survey") as well as multi-word patterns ("shop no",
+"survey number", "commercial office unit"). I applied sublinear TF scaling
+(log(1+tf)) because it works better for text classification, and capped the
+vocabulary at 20,000 features.
+
+
+Models I Tried
+--------------
+
+Traditional ML (all trained on TF-IDF features):
+  - Logistic Regression — with balanced class weights, good baseline
+  - Linear SVM — wrapped in CalibratedClassifierCV so I can get probabilities
+  - Multinomial Naive Bayes — fast and works well on short text
+  - Random Forest (300 trees) — picks up non-linear patterns
+  - Gradient Boosting (200 estimators) — sequential error correction
+  - XGBoost (200 estimators) — usually the strongest on tabular features
+
+BiLSTM with Self-Attention (PyTorch):
+  Architecture: Embedding(128) -> BiLSTM(128 hidden, 2 layers) -> Attention -> FC
+  The bidirectional LSTM reads from both directions, and the attention layer
+  learns to focus on discriminative tokens. Regularized with dropout (0.3-0.4),
+  weight decay, and gradient clipping. I save the checkpoint with the best
+  validation F1 score.
+
+DistilBERT (HuggingFace):
+  I fine-tuned distilbert-base-uncased, which is a compressed version of BERT
+  (66M params vs 110M). It's pre-trained on a huge English corpus, so it already
+  understands language — I just need to teach it our 5-class task. Trained for
+  4 epochs with AdamW (lr=2e-5), linear warmup, and weight decay. Again, I save
+  the best checkpoint.
+
+
+Evaluation
+----------
+Primary metric: Macro F1 score — treats all classes equally regardless of size,
+which is important since the classes are imbalanced.
+
+I also report per-class precision/recall/F1 and confusion matrices for every
+model. For the neural models (BiLSTM and DistilBERT), I plot training vs
+validation loss and accuracy curves to check for overfitting.
+
+Overfitting check: if train loss goes down but validation loss starts going up,
+the model is memorizing instead of generalizing. I mitigate this with dropout,
+weight decay, gradient clipping, and early stopping (via best checkpoint).
+
+
+Saved Artifacts
+---------------
+Everything is saved to /kaggle/working/saved_models/ for reproducibility:
+  - label_encoder.joblib (class name <-> integer mapping)
+  - tfidf_vectorizer.joblib (fitted vectorizer for new predictions)
+  - best_ml_model.joblib (the best traditional ML classifier)
+  - bilstm_vocab.joblib + bilstm_best.pth (LSTM vocabulary and weights)
+  - distilbert_best/ (fine-tuned transformer model and tokenizer)
+  - model_comparison.csv (all model scores in one table)
+  - various .png files (confusion matrices, training curves, comparison chart)
+
+
+Reproducibility
+---------------
+  - Random seed = 42 for numpy, random, and torch
+  - Stratified train/test split to maintain class proportions
+  - All models, encoders, and vectorizers saved as artifacts
+  - Notebook designed to run end-to-end on a Kaggle GPU kernel
