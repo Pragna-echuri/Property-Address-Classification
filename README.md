@@ -28,6 +28,7 @@ See `approach.txt` for the detailed methodology.
 
 ```
 property_address_classifier.ipynb   <- main notebook (run this on Kaggle)
+reproduce_results.py                <- test predictions without retraining
 approach.txt                        <- detailed write-up of the approach
 README.md                           <- you're reading it
 ```
@@ -55,6 +56,54 @@ model_metadata.txt            # info about the winning model
 5. Download the `saved_models/` folder from the Output tab
 
 The dataset path in the notebook is set to `/kaggle/input/task-dataset/task_dataset - dataset.csv` — update it if your Kaggle dataset has a different path.
+
+## Reproducing Results (Without Retraining)
+
+If you already have the `saved_models/` folder (from a previous notebook run), you can test predictions and reproduce evaluation metrics without running the full training pipeline. Use `reproduce_results.py` for this.
+
+**Install dependencies first:**
+
+```
+pip install numpy pandas scikit-learn joblib torch transformers xgboost
+```
+
+**Predict on sample addresses** (uses the best ML model by default, no GPU needed):
+
+```
+python reproduce_results.py
+```
+
+**Predict a specific address:**
+
+```
+python reproduce_results.py --address "Flat No 301, A-Wing, Sunshine CHS, Kothrud, Pune"
+```
+
+**Use a different model** — choose between `ml`, `bilstm`, or `distilbert`:
+
+```
+python reproduce_results.py --model bilstm
+python reproduce_results.py --model distilbert
+```
+
+**Evaluate on the full test set** (reproduces exact metrics from training):
+
+```
+python reproduce_results.py --evaluate
+python reproduce_results.py --evaluate --model bilstm
+python reproduce_results.py --evaluate --model distilbert
+```
+
+For evaluation, `task_dataset - dataset.csv` must be in the same directory. The script uses the same random seed and stratified split as training, so the metrics will match exactly.
+
+### Which Files You Need
+
+| What you want to do | Required files from `saved_models/` |
+|---|---|
+| ML model predictions | `label_encoder.joblib`, `tfidf_vectorizer.joblib`, `best_ml_model.joblib` |
+| BiLSTM predictions | `label_encoder.joblib`, `bilstm_vocab.joblib`, `bilstm_best.pth` |
+| DistilBERT predictions | `label_encoder.joblib`, `distilbert_best/` (entire folder) |
+| Full test set evaluation | Any of the above + `task_dataset - dataset.csv` |
 
 ## What's in the Notebook
 
